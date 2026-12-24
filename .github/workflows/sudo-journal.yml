@@ -14,17 +14,19 @@ jobs:
     name: ${{ matrix.versao }}, sudo ${{ matrix.modo }}
     # O 24.04 traz o sudo clássico. O 26.04 traz o sudo-rs, que não registra a recusa do mesmo jeito.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        versao: [antes, depois]
-        modo: [senha, livre]
+        # A versão antiga já foi medida na rodada anterior, com 10 minutos.
+        include:
+          - { versao: depois, modo: senha, minutos: 35 }
+          - { versao: depois, modo: livre, minutos: 10 }
     env:
       BASE: fabb461
       VERSAO: ${{ matrix.versao }}
       MODO: ${{ matrix.modo }}
-      MINUTOS: 10
+      MINUTOS: ${{ matrix.minutos }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,6 +85,8 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ripgrep wireguard-tools dash >/dev/null
           mkdir -p ../base && git archive fabb461 | tar x -C ../base
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo modprobe wireguard || true
           ruim=0
           for t in tests/test-posix.sh tests/test-linux-*.sh; do
             case "$t" in *matrix*|*vm.sh|*userspace*) continue ;; esac
@@ -90,7 +94,8 @@ jobs:
             for d in ../base .; do
               rc=0; (cd "$d" && timeout 180 $casca "$t" >/tmp/t.txt 2>&1) || rc=$?
               echo "$t em $d: $rc"
-              if [ "$d" = . ] && [ $rc -ne 0 ] && [ "${antes:-1}" -eq 0 ]; then ruim=1; tail -n 15 /tmp/t.txt; fi
+              if [ $rc -ne 0 ]; then tail -n 6 /tmp/t.txt | sed 's/^/    | /'; fi
+              if [ "$d" = . ] && [ $rc -ne 0 ] && [ "${antes:-1}" -eq 0 ]; then ruim=1; fi
               antes=$rc
             done
           done

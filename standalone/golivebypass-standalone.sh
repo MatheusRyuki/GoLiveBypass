@@ -725,7 +725,7 @@ while [ $# -gt 0 ]; do
         # pkexec ou sudo interativo. Se nao houver autorizacao ja reutilizavel,
         # falham como telemetria indisponivel e deixam a sessao intacta.
         --non-interactive) NONINTERACTIVE=1 ;;
-        # Depois da primeira recusa do `sudo -n`, a GUI consulta com esta opcao: o sudo
+        # Depois de uma recusa do `sudo -n`, a GUI consulta com esta opcao: o sudo
         # registra cada recusa no journal, mesmo com a saida descartada (#532).
         --no-sudo) NO_SUDO=1 ;;
         --refresh-route) MODE="refresh" ;;
@@ -3090,15 +3090,15 @@ wg_stats_json() {
     fi
     local dump
     if [ "$(id -u)" -eq 0 ]; then
-        dump="$(ip netns exec "$NETNS_NAME" wg show "$WG_IF" dump 2>/dev/null)"
+        dump="$(ip netns exec "$NETNS_NAME" wg show "$WG_IF" dump 2>/dev/null)" || dump=""
     # Durante a ativacao a senha pode ter sido aceita pela janela, mas a politica
     # local pode recusar `sudo -n` no comando seguinte (timestamp por TTY/zero).
     # Reutiliza a mesma elevacao apenas nesta execucao; uma chamada isolada de
     # --status continua sem pedir senha nem alterar o sistema.
     elif [ "$SUDO_AUTH_READY" -eq 1 ]; then
-        dump="$(elevate ip netns exec "$NETNS_NAME" wg show "$WG_IF" dump 2>/dev/null)"
+        dump="$(elevate ip netns exec "$NETNS_NAME" wg show "$WG_IF" dump 2>/dev/null)" || dump=""
     elif readonly_sudo_allowed; then
-        dump="$("$SUDO_BIN" -n ip netns exec "$NETNS_NAME" wg show "$WG_IF" dump 2>/dev/null)"
+        dump="$("$SUDO_BIN" -n ip netns exec "$NETNS_NAME" wg show "$WG_IF" dump 2>/dev/null)" || dump=""
     else
         printf '{"ok":false,"permissionDenied":true,"error":"sem privilegio para ler (precisa root ou sudo sem senha)"}'
         return 0
@@ -4262,12 +4262,13 @@ wireguard_gateway_probe() {
         printf '%s\n' '{"ready":false,"state":"tunnel_down","error":"namespace inativo"}'
         return 1
     fi
-    if [ "$(id -u)" -ne 0 ] && [ "${NONINTERACTIVE:-0}" -eq 1 ] && ! readonly_sudo_allowed; then
-        printf '%s\n' '{"ready":false,"state":"permission_denied","permissionDenied":true,"error":"sem permissao para consultar o tunel"}'
-        return 1
-    fi
     if ! elevate_readonly ip netns exec "$NETNS_NAME" wg show "$WG_IF" >/dev/null 2>&1; then
-        printf '%s\n' '{"ready":false,"state":"tunnel_down","error":"interface WireGuard inativa"}'
+        # So quem falhou paga a segunda pergunta: com o sudo sem senha, nenhuma chamada a mais.
+        if [ "$(id -u)" -ne 0 ] && [ "${NONINTERACTIVE:-0}" -eq 1 ] && ! readonly_sudo_allowed; then
+            printf '%s\n' '{"ready":false,"state":"permission_denied","permissionDenied":true,"error":"sem permissao para consultar o tunel"}'
+        else
+            printf '%s\n' '{"ready":false,"state":"tunnel_down","error":"interface WireGuard inativa"}'
+        fi
         return 1
     fi
     code="$(elevate_readonly ip netns exec "$NETNS_NAME" curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 https://gateway.discord.gg 2>/dev/null || true)"
@@ -4973,7 +4974,7 @@ if [ "$MODE" = "status" ]; then
     printf '  [Tunel WireGuard do Discord]\n' >&2
     if netns_exists; then
         printf '  [✓] Namespace "%s" ATIVO.\n' "$NETNS_NAME" >&2
-        if [ "$(id -u)" -eq 0 ] || (have sudo && "$SUDO_BIN" -n true 2>/dev/null); then
+        if [ "$(id -u)" -eq 0 ] || readonly_sudo_allowed; then
             vpn_ip="$("$SUDO_BIN" ip netns exec "$NETNS_NAME" curl -s -m 4 https://api.ipify.org 2>/dev/null || echo "N/A")"
             vpn_loc="$("$SUDO_BIN" ip netns exec "$NETNS_NAME" curl -s -m 4 https://cloudflare.com/cdn-cgi/trace 2>/dev/null | grep -E '^loc=' | cut -d= -f2 || echo "N/A")"
             printf '    IP no Discord: %s\n' "$vpn_ip" >&2

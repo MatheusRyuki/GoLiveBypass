@@ -8,7 +8,7 @@ segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ### Corrigido
 
-- **Linux: as verificações em segundo plano não enchem mais o journal com recusas do `sudo` (#532).** Com o `sudo` pedindo senha, cada consulta automática ao túnel virava um erro no journal, cerca de 800 por hora. Depois da primeira recusa, o app para de tentar até a próxima operação com senha. Nada muda para quem usa `sudo` sem senha. A sonda e o log também passam a separar a falta de permissão para consultar de um túnel inativo.
+- **Linux: as verificações em segundo plano não enchem mais o journal com recusas do `sudo` (#532).** Com o `sudo` pedindo senha, cada consulta automática ao túnel virava um erro no journal, cerca de 800 por hora. Depois de uma recusa, o app espera meia hora para tentar de novo, ou até a próxima operação com senha. Quem usa `sudo` sem senha continua lendo o túnel como antes. A sonda e o log também passam a separar a falta de permissão para consultar de um túnel inativo, e o `--status --json` não sai mais inválido quando a interface WireGuard some com o `sudo` liberado.
 
 ## [2.0.23] - 2026-12-23
 

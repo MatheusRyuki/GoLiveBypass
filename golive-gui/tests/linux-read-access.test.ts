@@ -3,13 +3,14 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import ts from "typescript";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyLinuxHealth } from "../electron/linux-health";
 import { createLinuxReadAccess } from "../electron/linux-read-access";
 
 const STANDALONE = path.resolve(process.cwd(), "../standalone/golivebypass-standalone.sh");
 const STATUS = ["--status", "--json", "--non-interactive"];
 const PROBE = ["--probe", "--json", "--non-interactive"];
+const READ_TUNNEL = "ip netns exec discord-vpn wg show wg-discord";
 
 // Quem consulta sozinho sao as funcoes reais do main.ts; so o script e o relogio sao de mentira.
 function backgroundReaders(sudoAsksPassword: () => boolean) {
@@ -41,6 +42,7 @@ function backgroundReaders(sudoAsksPassword: () => boolean) {
   /** Uma hora do app em segundo plano: saude a cada 15 s (mais o estado da janela) e estatisticas a cada 45 s. */
   const oneHour = async () => {
     for (let tick = 1; tick <= 240; tick += 1) {
+      vi.advanceTimersByTime(15_000);
       await readers.checkLinuxTunnelHealth();
       await linuxReadAccess.read("--status");
       if (tick % 3 === 0) await readers.linuxWgStats();
@@ -50,18 +52,33 @@ function backgroundReaders(sudoAsksPassword: () => boolean) {
 }
 
 describe("consultas em segundo plano no Linux (#532)", () => {
-  it("com sudo que exige senha, uma hora gera uma recusa em vez de 800", async () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("com sudo que exige senha, uma hora gera duas recusas em vez de 800", async () => {
     const app = backgroundReaders(() => true);
     await app.oneHour();
-    expect(app.refusals).toEqual(["--status"]);
+    expect(app.refusals).toEqual(["--status", "--status"]);
   });
 
-  it("volta a tentar uma vez depois de uma operacao com senha", async () => {
+  it("volta a tentar logo depois de uma operacao com senha", async () => {
     const app = backgroundReaders(() => true);
-    await app.oneHour();
+    await app.checkLinuxTunnelHealth();
+    await app.checkLinuxTunnelHealth();
+    expect(app.refusals).toHaveLength(1);
     app.linuxReadAccess.retryAfterPassword();
-    await app.oneHour();
+    await app.checkLinuxTunnelHealth();
     expect(app.refusals).toHaveLength(2);
+  });
+
+  it("uma recusa passageira nao deixa quem usa sudo sem senha sem leitura do tunel", async () => {
+    let first = true;
+    const app = backgroundReaders(() => { const asks = first; first = false; return asks; });
+    expect((await app.linuxWgStats()).ok).toBe(false);
+    vi.advanceTimersByTime(29 * 60_000);
+    expect((await app.linuxWgStats()).ok).toBe(false);
+    vi.advanceTimersByTime(60_000);
+    expect((await app.linuxWgStats()).ok).toBe(true);
   });
 
   it("com sudo sem senha, nada muda: toda consulta continua lendo o tunel", async () => {
@@ -105,8 +122,8 @@ describe("consultas em segundo plano no Linux (#532)", () => {
   });
 });
 
-// O script de verdade, inteiro. So `ip` e `sudo` sao de mentira, e o sudo anota cada chamada: cada
-// linha anotada aqui e uma linha no journal de quem usa.
+// O script de verdade, inteiro. So `ip`, `wg`, `curl` e `sudo` sao de mentira, e o sudo anota cada
+// chamada: cada linha anotada aqui e uma linha no journal de quem usa.
 const canRunScript = process.platform === "linux" && process.getuid?.() !== 0;
 describe.runIf(canRunScript)("script do Linux: leitura do tunel sem senha", () => {
   let dir = "";
@@ -115,7 +132,8 @@ describe.runIf(canRunScript)("script do Linux: leitura do tunel sem senha", () =
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "golive-read-access-"));
     fs.mkdirSync(path.join(dir, "bin"));
-    const discord = path.join(dir, "home/.local/share/discord");
+    // O primeiro lugar em que o script procura: um Discord instalado na maquina vem depois.
+    const discord = path.join(dir, "home/.config/discord/app-1.0.0");
     fs.mkdirSync(path.join(discord, "resources"), { recursive: true });
     fs.writeFileSync(path.join(discord, "resources/app.asar"), "");
     fs.writeFileSync(path.join(discord, "Discord"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -131,6 +149,7 @@ describe.runIf(canRunScript)("script do Linux: leitura do tunel sem senha", () =
       '[ "${3:-}" = dump ] && printf \'priv\\tpub\\t1\\toff\\npeer\\tpsk\\tend\\tips\\t%s\\t2048\\t1024\\t10\\n\' "$(date +%s)"',
       "exit 0",
     ]);
+    executable("curl", ["#!/bin/sh", "printf 404"]);
     executable("sudo", [
       "#!/bin/sh",
       'printf \'%s\\n\' "$*" >> "$SUDO_LOG"',
@@ -155,17 +174,20 @@ describe.runIf(canRunScript)("script do Linux: leitura do tunel sem senha", () =
       },
     });
     const sudoCalls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
-    return { json: JSON.parse(result.stdout), sudoCalls };
+    return { json: args.includes("--json") ? JSON.parse(result.stdout) : null, sudoCalls };
   }
+
+  /** Sem as chamadas que provam a rede de um Discord aberto: a maquina que roda o teste pode ter um. */
+  const tunnelReads = (calls: string[]) => calls.filter((call) => !/ (?:identify|stat) /.test(call));
 
   it("a primeira consulta tenta o sudo uma vez e responde que falta permissao", { timeout: 60_000 }, () => {
     const status = run(STATUS);
     expect(status.json.netns).toBe(true);
     expect(status.json.wg).toMatchObject({ ok: false, permissionDenied: true });
-    expect(status.sudoCalls).toEqual(["-n true"]);
+    expect(tunnelReads(status.sudoCalls)).toEqual(["-n true"]);
     const probe = run(PROBE);
     expect(probe.json).toMatchObject({ ready: false, state: "permission_denied", permissionDenied: true });
-    expect(probe.sudoCalls).toEqual(["-n true"]);
+    expect(probe.sudoCalls).toEqual([`-n ${READ_TUNNEL}`, "-n true"]);
   });
 
   it("com --no-sudo a resposta e a mesma, sem chamar o sudo", { timeout: 60_000 }, () => {
@@ -176,18 +198,30 @@ describe.runIf(canRunScript)("script do Linux: leitura do tunel sem senha", () =
     const probe = run([...PROBE, "--no-sudo"]);
     expect(probe.json.state).toBe("permission_denied");
     expect(probe.sudoCalls).toEqual([]);
+    expect(run(["--status", "--non-interactive", "--no-sudo"]).sudoCalls).toEqual([]);
   });
 
-  it("com o sudo liberado, le o tunel e so entao chama de inativo", { timeout: 60_000 }, () => {
-    expect(run(STATUS, { sudoFree: true, wgUp: true }).json.wg).toMatchObject({ ok: true, rxBytes: 2048, txBytes: 1024 });
+  it("com o sudo sem senha, nenhuma chamada a mais", { timeout: 60_000 }, () => {
+    const status = run(STATUS, { sudoFree: true, wgUp: true });
+    expect(status.json.wg).toMatchObject({ ok: true, rxBytes: 2048, txBytes: 1024 });
+    expect(tunnelReads(status.sudoCalls)).toEqual(["-n true", `-n ${READ_TUNNEL} dump`]);
+    const probe = run(PROBE, { sudoFree: true, wgUp: true });
+    expect(probe.json).toMatchObject({ ready: true, state: "ready", httpCode: "404" });
+    expect(probe.sudoCalls).toEqual([
+      `-n ${READ_TUNNEL}`, expect.stringContaining("curl"), "-n true", `-n ${READ_TUNNEL} dump`,
+    ]);
+  });
+
+  it("com o sudo liberado, so chama de inativo o tunel que nao responde", { timeout: 60_000 }, () => {
     const stopped = run(PROBE, { sudoFree: true, wgUp: false }).json;
     expect(stopped).toMatchObject({ ready: false, state: "tunnel_down" });
     expect(stopped.permissionDenied).toBeUndefined();
+    expect(run(STATUS, { sudoFree: true, wgUp: false }).json.wg).toEqual({ ok: false, error: "sem peer no dump do wg" });
   });
 
   it("com o Discord aberto fora do tunel, tambem nao insiste no sudo", { timeout: 60_000 }, async () => {
     // Discord que usa o Electron do sistema: o script o reconhece pelo argumento.
-    const asar = path.join(dir, "home/.local/share/discord/resources/app.asar");
+    const asar = path.join(dir, "home/.config/discord/app-1.0.0/resources/app.asar");
     const discord = spawn(process.execPath, ["-e", "process.stdout.write('ok'); process.stdin.resume()", asar], { stdio: ["pipe", "pipe", "ignore"] });
     try {
       await new Promise((resolve) => discord.stdout.once("data", resolve));

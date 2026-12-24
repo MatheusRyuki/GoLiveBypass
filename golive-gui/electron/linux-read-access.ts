@@ -1,26 +1,31 @@
 import type { ScriptResult } from "./linux-helper";
 
+const RETRY_AFTER_REFUSAL_MS = 30 * 60_000;
+
 /**
  * Consultas ao tunel no Linux que rodam sozinhas, sem a pessoa pedir. O script le o tunel com
  * `sudo -n`, que nunca abre janela, mas cada recusa vira um erro no journal: com o app aberto eram
- * cerca de 800 por hora (#532). Depois da primeira recusa as consultas seguem sem tentar o sudo,
- * ate uma operacao com senha terminar bem.
+ * cerca de 800 por hora (#532). Depois de uma recusa as consultas seguem sem tentar o sudo por meia
+ * hora, ou ate uma operacao com senha terminar bem.
  */
 export function createLinuxReadAccess(runScript: (args: string[]) => Promise<ScriptResult>) {
-  let refused = false;
+  let pausedUntil = 0;
   let passwordOperations = 0;
   return {
     async read(mode: "--status" | "--probe"): Promise<ScriptResult> {
       const startedAt = passwordOperations;
+      const paused = Date.now() < pausedUntil;
       const args = [mode, "--json", "--non-interactive"];
-      const result = await runScript(refused ? [...args, "--no-sudo"] : args);
+      const result = await runScript(paused ? [...args, "--no-sudo"] : args);
       // Uma consulta que comecou antes da senha nao desfaz a autorizacao que veio depois.
-      if (startedAt === passwordOperations && result.stdout.includes('"permissionDenied":true')) refused = true;
+      if (!paused && startedAt === passwordOperations && result.stdout.includes('"permissionDenied":true')) {
+        pausedUntil = Date.now() + RETRY_AFTER_REFUSAL_MS;
+      }
       return result;
     },
     retryAfterPassword(): void {
       passwordOperations += 1;
-      refused = false;
+      pausedUntil = 0;
     },
   };
 }
