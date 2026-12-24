@@ -7,7 +7,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { normalizePreferredDiscordClient, selectLaunchInstalls } from "../electron/discord-client-selection";
 import { sanitizeDiscoveryPath } from "../electron/discordscan";
-import { findOpenPhoenix, isPhoenixExecutable } from "../electron/open-phoenix";
+import { findOpenDiscords, opensPhoenix } from "../electron/open-phoenix";
 
 // #530 e #537: com o Phoenix aberto, a ativacao reabria o iniciador da raiz, e o iniciador abria o
 // Discord comum. Aqui rodam as funcoes reais do main.ts, de antes de fechar ate o spawn.
@@ -20,7 +20,6 @@ const REAL_FUNCTIONS = [
   "captureRunningFlavoursBeforeKill",
   "killDiscord",
   "startDiscord",
-  "reopenPhoenixIfItWasOpen",
   "startDiscordAndConfirm",
 ];
 const texts = REAL_FUNCTIONS.map((name) => {
@@ -37,15 +36,24 @@ const LAUNCHER = `${LOCAL}\\Discord\\Discord.exe`;
 const COMMON = `${LOCAL}\\Discord\\app-1.0.9275\\Discord.exe`;
 const PHOENIX = `${LOCAL}\\Discord\\phoenix-2.0.101989\\Discord.exe`;
 const PHOENIX_OWN_FOLDER = `${LOCAL}\\DiscordPhoenix\\app\\Discord.exe`;
+const PTB_LAUNCHER = `${LOCAL}\\DiscordPTB\\DiscordPTB.exe`;
+const PTB_PHOENIX = `${LOCAL}\\DiscordPTB\\phoenix-2.0.101989\\DiscordPTB.exe`;
+const SUNBIRD = `${LOCAL}\\Sunbird\\sunbird.exe`;
+const SUNBIRD_DLL = `${LOCAL}\\Sunbird\\phoenix.dll`;
 const VESKTOP = `${LOCAL}\\vesktop\\Vesktop.exe`;
 const OTHER_ACCOUNT = "C:\\Users\\Public\\Discord\\phoenix-2.0.101989\\Discord.exe";
 const WORKING_FOLDER = "Discord\\phoenix-2.0.101989\\Discord.exe";
 
 function machine(options: { preferred?: string; localAppData?: string } = {}) {
-  const files = new Set([LAUNCHER, COMMON, PHOENIX, PHOENIX_OWN_FOLDER, VESKTOP, OTHER_ACCOUNT, WORKING_FOLDER]);
-  const installs = [{ flavour: "Discord", resources: "", exePath: LAUNCHER }, { flavour: "Vesktop", resources: "", exePath: VESKTOP }];
+  const files = new Set([LAUNCHER, COMMON, PHOENIX, PHOENIX_OWN_FOLDER, PTB_LAUNCHER, PTB_PHOENIX, SUNBIRD, VESKTOP, OTHER_ACCOUNT, WORKING_FOLDER]);
+  const installs = [
+    { flavour: "Discord", resources: "", exePath: LAUNCHER },
+    { flavour: "DiscordPTB", resources: "", exePath: PTB_LAUNCHER },
+    { flavour: "Vesktop", resources: "", exePath: VESKTOP },
+  ];
   const spawned: { exe: string; args: string[]; options: Record<string, unknown> }[] = [];
   const logged: unknown[] = [];
+  const waits: number[] = [];
   let open: string[] = [];
   let tasklistFails = false;
   const disk = {
@@ -54,7 +62,7 @@ function machine(options: { preferred?: string; localAppData?: string } = {}) {
       if (names.length === 0) throw new Error("ENOENT");
       return [...new Set(names)];
     },
-    isRunning: async (target: string) => open.includes(target),
+    isInUse: async (target: string) => open.includes(target),
   };
   const ctx: Record<string, unknown> = {
     IS_WINDOWS: true, isMac: false, path: path.win32,
@@ -62,20 +70,20 @@ function machine(options: { preferred?: string; localAppData?: string } = {}) {
     FLAVOURS: ["Discord", "DiscordPTB", "DiscordCanary"],
     ALL_APPS: ["Discord", "DiscordPTB", "DiscordCanary", "Vesktop", "Equibop", "Legcord", "Serein", "RustCord", "DiscordPhoenix"],
     NATIVE_TUNNEL_APPS: ["Serein", "RustCord", "DiscordPhoenix"],
-    normalizePreferredDiscordClient, selectLaunchInstalls, isPhoenixExecutable,
-    findOpenPhoenix: (localAppData: string | undefined, flavours: string[]) => findOpenPhoenix(localAppData, flavours, disk),
-    lastRunningFlavoursBeforeKill: [], lastOpenPhoenixBeforeKill: new Map(),
+    normalizePreferredDiscordClient, selectLaunchInstalls, opensPhoenix,
+    findOpenDiscords: (localAppData: string | undefined, flavours: string[]) => findOpenDiscords(localAppData, flavours, disk),
+    lastRunningFlavoursBeforeKill: [], lastOpenPhoenixBeforeKill: [],
     readSharedSettings: () => ({ preferredDiscordClient: options.preferred ?? "auto", experimentalDesativarQuic: true }),
     argsExperimentaisDoDiscord: () => ["--disable-quic"],
     diskFs: { existsSync: (target: string) => files.has(target) },
     logger: { info: (_scope: string, event: string, data: unknown) => { if (event === "inicio") logged.push(data); }, warn: () => {}, error: () => {} },
     discordscan: { sanitizeDiscoveryPath },
-    waitUntilDiscordRunning: async () => true,
+    waitUntilDiscordRunning: async (tries: number) => { waits.push(tries); return true; },
     waitUntilDiscordGone: async () => open.length === 0,
     waitUntilDiscordUpdaterGone: async () => true,
     killDiscordUpdater: async () => {},
     execFileTextAsync: async (_file: string, args: string[]) => {
-      open = open.filter((exe) => path.win32.basename(exe).toLowerCase() !== args.at(-1)!.toLowerCase());
+      open = open.filter((file) => file !== SUNBIRD_DLL && path.win32.basename(file).toLowerCase() !== args.at(-1)!.toLowerCase());
     },
     listRunningImageNamesAsync: async () => (tasklistFails ? null : new Set(open.map((exe) => path.win32.basename(exe).toLowerCase()))),
     spawn: (exe: string, args: string[], spawnOptions: Record<string, unknown>) => {
@@ -88,11 +96,11 @@ function machine(options: { preferred?: string; localAppData?: string } = {}) {
     startDiscordAndConfirm: (installs: unknown, operation: string) => Promise<boolean>;
   };
   return {
-    spawned, files, logged,
+    spawned, files, logged, waits,
     userOpens: (...exes: string[]) => { open = exes; },
     breakTasklist: () => { tasklistFails = true; },
     close: () => app.killDiscord(),
-    reopen: async () => { await app.startDiscordAndConfirm(installs, "ativacao"); return spawned.at(-1)!; },
+    reopen: async (found = installs) => { await app.startDiscordAndConfirm(found, "ativacao"); return spawned.at(-1)!; },
   };
 }
 
@@ -121,12 +129,50 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
     expect(await pc.reopen()).toMatchObject({ exe: PHOENIX_OWN_FOLDER, args: [] });
   });
 
+  it("com o Sunbird, reabre pelo sunbird.exe e espera ele se atualizar", async () => {
+    for (const exe of [PHOENIX, PHOENIX_OWN_FOLDER]) {
+      const pc = machine();
+      pc.userOpens(exe, SUNBIRD_DLL);
+      await pc.close();
+      expect(await pc.reopen()).toEqual({
+        exe: SUNBIRD, args: [], options: { stdio: "ignore", detached: true, cwd: path.win32.dirname(SUNBIRD) },
+      });
+      expect(pc.waits).toEqual([240]);
+    }
+  });
+
+  it("reabre o Phoenix do PTB, e nao o Discord estavel", async () => {
+    const pc = machine();
+    pc.userOpens(PTB_PHOENIX);
+    await pc.close();
+    expect((await pc.reopen()).exe).toBe(PTB_PHOENIX);
+  });
+
   it("nao depende do tasklist", async () => {
+    for (const exe of [PHOENIX, PTB_PHOENIX]) {
+      const pc = machine();
+      pc.breakTasklist();
+      pc.userOpens(exe);
+      await pc.close();
+      expect((await pc.reopen()).exe).toBe(exe);
+    }
+  });
+
+  it("sem o tasklist, o Discord comum aberto depois apaga o Phoenix que estava na memoria", async () => {
     const pc = machine();
     pc.userOpens(PHOENIX);
-    pc.breakTasklist();
     await pc.close();
-    expect((await pc.reopen()).exe).toBe(PHOENIX);
+    pc.breakTasklist();
+    pc.userOpens(COMMON);
+    await pc.close();
+    expect((await pc.reopen()).exe).toBe(LAUNCHER);
+  });
+
+  it("nao depende da varredura, que volta vazia quando o PowerShell estoura o prazo", async () => {
+    const pc = machine();
+    pc.userOpens(PHOENIX_OWN_FOLDER);
+    await pc.close();
+    expect((await pc.reopen([])).exe).toBe(PHOENIX_OWN_FOLDER);
   });
 
   it("lembra do que estava aberto quando a operacao fecha o Discord duas vezes", async () => {
@@ -153,6 +199,16 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
     pc.userOpens(COMMON);
     await pc.close();
     expect(await pc.reopen()).toEqual({ exe: LAUNCHER, args: ["--disable-quic"], options: { stdio: "ignore", windowsHide: true } });
+    expect(pc.waits).toEqual([40]);
+  });
+
+  it("o Vesktop abre solto do app, para nao fechar junto com ele", async () => {
+    const pc = machine();
+    pc.userOpens(VESKTOP);
+    await pc.close();
+    expect(await pc.reopen()).toEqual({
+      exe: VESKTOP, args: ["--disable-quic"], options: { stdio: "ignore", detached: true, cwd: path.win32.dirname(VESKTOP) },
+    });
   });
 
   it("com os dois abertos, mantem o iniciador e abre um cliente so", async () => {
@@ -193,12 +249,15 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
   it("registra no log qual Discord abriu, sem o nome da pessoa", async () => {
     vi.stubEnv("LOCALAPPDATA", LOCAL);
     const pc = machine();
-    pc.userOpens(PHOENIX);
-    await pc.close();
-    await pc.reopen();
+    for (const abertos of [[PHOENIX], [PHOENIX, SUNBIRD_DLL]]) {
+      pc.userOpens(...abertos);
+      await pc.close();
+      await pc.reopen();
+    }
     vi.unstubAllEnvs();
     expect(pc.logged).toEqual([
       { operation: "ativacao", flavour: "Discord", exe: "%LOCALAPPDATA%\\Discord\\phoenix-2.0.101989\\Discord.exe" },
+      { operation: "ativacao", flavour: "Discord", exe: "%LOCALAPPDATA%\\Sunbird\\sunbird.exe" },
     ]);
   });
 });
@@ -210,15 +269,17 @@ describe.runIf(process.platform === "win32")("Windows real: o exe de um processo
     const exePath = path.join(local, "Discord", "phoenix-2.0.1", "Discord.exe");
     fs.mkdirSync(path.dirname(exePath), { recursive: true });
     fs.copyFileSync(process.execPath, exePath);
+    let child: ReturnType<typeof spawn> | undefined;
     try {
-      expect(await findOpenPhoenix(local, ["Discord"])).toEqual(new Map());
-      const child = spawn(exePath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      expect(await findOpenDiscords(local, ["Discord"])).toEqual([]);
+      child = spawn(exePath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
       await once(child, "spawn");
-      expect(await findOpenPhoenix(local, ["Discord"])).toEqual(new Map([["Discord", exePath]]));
+      expect(await findOpenDiscords(local, ["Discord"])).toEqual([{ flavour: "Discord", phoenix: exePath }]);
       child.kill();
       await once(child, "exit");
-      await vi.waitFor(async () => expect(await findOpenPhoenix(local, ["Discord"])).toEqual(new Map()), { timeout: 5_000 });
+      await vi.waitFor(async () => expect(await findOpenDiscords(local, ["Discord"])).toEqual([]), { timeout: 5_000 });
     } finally {
+      child?.kill();
       fs.rmSync(local, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
   }, 30_000);

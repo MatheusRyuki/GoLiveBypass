@@ -10,7 +10,7 @@ if (process.env.TESTE_SAIDA) {
     for (let i = 0; i < Number(process.env.TESTE_FECHAR ?? 1); i += 1) await killDiscord();
     const voltou = await startDiscordAndConfirm(installs, "teste");
     fs.writeFileSync(process.env.TESTE_SAIDA!, JSON.stringify({ voltou, varredura, total: Date.now() - inicio }));
-    await new Promise((r) => setTimeout(r, 8000));
+    await new Promise((r) => setTimeout(r, Number(process.env.TESTE_FICAR ?? 8000)));
     app.quit();
   })().catch((e) => { fs.writeFileSync(process.env.TESTE_SAIDA!, JSON.stringify({ erro: String(e?.stack ?? e) })); app.quit(); });
 }

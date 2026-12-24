@@ -44,7 +44,7 @@ import { ProtonOptimizationCoordinator } from "./proton-optimization";
 import { restoreBypassOnStartup, type StartupOptimizationResult } from "./startup-restore";
 import { findWindowsDiscordInstall } from "./windows-discord-install";
 import { clientDisplayLabel, normalizePreferredDiscordClient, selectLaunchInstalls } from "./discord-client-selection";
-import { findOpenPhoenix, isPhoenixExecutable } from "./open-phoenix";
+import { findOpenDiscords, opensPhoenix } from "./open-phoenix";
 import { assembleWindowsDiscoverySnapshotFromRaw, collectWindowsDiscoveryPowerShell, collectWindowsDiscoveryPowerShellAsync, collectWindowsDiscoverySnapshot, createWindowsDiscoveryCache, failedWindowsDiscoveryRawFor, rootsForEnvironment, toPublicWindowsDiscoveryInstall, windowsSquirrelUpdaterPath, type WindowsDiscoveryEnvironment, type WindowsDiscoveryRaw, type WindowsDiscoverySnapshot, type WindowsDiscoverySnapshotCollectors } from "./windows-discord-discovery";
 import { shouldAskRoutePreference } from "./route-preference-prompt";
 import { argsExperimentaisDoDiscord } from "./discord-args";
@@ -280,7 +280,7 @@ const NATIVE_TUNNEL_APPS = ["Serein", "RustCord", "DiscordPhoenix"];
 const ALL_APPS = [...FLAVOURS, ...PARALLEL_APPS, ...NATIVE_TUNNEL_APPS];
 
 let lastRunningFlavoursBeforeKill: string[] = [];
-let lastOpenPhoenixBeforeKill = new Map<string, string>();
+let lastOpenPhoenixBeforeKill: DiscordInstall[] = [];
 
 function getPreferredDiscordClient(): string {
   return normalizePreferredDiscordClient(readSharedSettings().preferredDiscordClient, ALL_APPS);
@@ -305,13 +305,14 @@ function runningFlavoursFromImages(running: ReadonlySet<string>): string[] {
 async function captureRunningFlavoursBeforeKill(): Promise<void> {
   if (!IS_WINDOWS) return;
   const imagens = await listRunningImageNamesAsync();
-  const abertos = imagens ? runningFlavoursFromImages(imagens) : [];
-  const phoenix = await findOpenPhoenix(process.env.LOCALAPPDATA, FLAVOURS);
+  const discords = await findOpenDiscords(process.env.LOCALAPPDATA, FLAVOURS);
+  // O tasklist tambem falha em maquina lenta (#530). Sem ele, vale o que o disco mostrou.
+  const abertos = imagens ? runningFlavoursFromImages(imagens) : discords.map(({ flavour }) => flavour);
   // Otimizar a rota fecha o Discord para medir e de novo para trocar. Na segunda vez nao ha nada
   // aberto, e continua valendo o que a primeira viu, ate startDiscordAndConfirm usar.
-  if (abertos.length === 0 && phoenix.size === 0) return;
+  if (abertos.length === 0) return;
   lastRunningFlavoursBeforeKill = abertos;
-  lastOpenPhoenixBeforeKill = phoenix;
+  lastOpenPhoenixBeforeKill = discords.flatMap(({ flavour, phoenix }) => (phoenix ? [{ flavour, resources: "", exePath: phoenix }] : []));
 }
 const windowsDiscoveryCollectors: WindowsDiscoverySnapshotCollectors = {
   collectPowerShell: () => collectWindowsDiscoveryPowerShell(),
@@ -1295,23 +1296,23 @@ function startDiscord(install: DiscordInstall) {
     // buffer do exec enchia), o pipe quebrava, e qualquer log de excecao do processo
     // principal do Discord virava EPIPE fatal ("A JavaScript error occurred in the main
     // process", relato real). O Discord precisa nascer sem pipe nenhum para nos: stdio
-    // ignorado e sem referencia. Sem detached de proposito: no Windows ele faz o filho
-    // sair na hora em alguns ambientes, e aqui ele nao falta.
+    // ignorado e sem referencia. O iniciador vai sem detached de proposito: no Windows ele
+    // faz o filho sair na hora em alguns ambientes, e ali ele nao falta.
     if (isMac && install.bundlePath) {
       spawn("open", [install.bundlePath], { stdio: "ignore" }).unref();
     } else if (install.exePath) {
       // Vazio por padrao. Com `experimentalDesativarQuic: true` no settings.json entra o
       // --disable-quic (flag Chromium) apenas para clientes Electron, nao para nativos.
-      const phoenix = isPhoenixExecutable(install.exePath);
+      const phoenix = opensPhoenix(install.exePath);
       const isNativeTunnelApp = NATIVE_TUNNEL_APPS.includes(install.flavour) || phoenix;
       const args = isNativeTunnelApp ? [] : argsExperimentaisDoDiscord(readSharedSettings());
       if (args.length > 0) {
         logger.info("discord", "inicio.com_args_experimentais", { flavour: install.flavour, args: args.join(" ") });
       }
-      // Aqui o detached faz falta: o iniciador da raiz abre o cliente e sai, mas o Phoenix aberto
-      // direto continua filho da GUI, e o Windows o encerraria junto com ela. O windowsHide fica de
-      // fora porque pode esconder a janela de um programa aberto direto.
-      const child = spawn(install.exePath, args, phoenix
+      // O iniciador do Discord comum abre o cliente e sai. Os outros clientes abrem direto e
+      // continuam filhos da GUI: sem o detached, o Windows os encerraria junto com ela. O windowsHide
+      // fica de fora porque pode esconder a janela de um programa aberto direto.
+      const child = spawn(install.exePath, args, phoenix || !FLAVOURS.includes(install.flavour)
         ? { stdio: "ignore", detached: true, cwd: path.dirname(install.exePath) }
         : { stdio: "ignore", windowsHide: true });
       // spawn pode falhar depois de retornar (exe removido pelo updater/antivirus).
@@ -1421,22 +1422,19 @@ function startWindowsRouteWatchdog() {
   iniciarMonitorTrafego();
 }
 
-// O Discord.exe da raiz e so um iniciador, e abria o Discord comum mesmo com o Phoenix em uso
-// (#530, #537). O Phoenix que estava aberto volta pelo proprio executavel.
-function reopenPhoenixIfItWasOpen(install: DiscordInstall): DiscordInstall {
-  const exePath = lastOpenPhoenixBeforeKill.get(install.flavour);
-  return exePath && diskFs.existsSync(exePath) ? { ...install, exePath } : install;
-}
-
 // Nas transicoes que restauram a rede, nao basta pedir o spawn: sem esse ack a
 // UI dizia que a recuperacao terminou, mas o usuario ficava com o Discord
 // fechado (por exemplo, se o updater removeu o exe entre scan e spawn).
 async function startDiscordAndConfirm(installs: DiscordInstall[], operation: string): Promise<boolean> {
+  // O Discord.exe da raiz e so um iniciador, e abria o Discord comum mesmo com o Phoenix em uso
+  // (#530, #537). A escolha fica com o primeiro de cada cliente, entao o Phoenix que estava aberto
+  // entra na frente.
+  const openPhoenix = lastOpenPhoenixBeforeKill.filter(({ exePath }) => diskFs.existsSync(exePath));
   const targetInstalls = IS_WINDOWS
-    ? selectLaunchInstalls(installs, getPreferredDiscordClient(), lastRunningFlavoursBeforeKill).map(reopenPhoenixIfItWasOpen)
+    ? selectLaunchInstalls([...openPhoenix, ...installs], getPreferredDiscordClient(), lastRunningFlavoursBeforeKill)
     : installs;
   lastRunningFlavoursBeforeKill = [];
-  lastOpenPhoenixBeforeKill = new Map();
+  lastOpenPhoenixBeforeKill = [];
   for (const install of targetInstalls) {
     if (IS_WINDOWS) {
       logger.info("discord", "inicio", { operation, flavour: install.flavour, exe: discordscan.sanitizeDiscoveryPath(install.exePath) });
@@ -1444,9 +1442,11 @@ async function startDiscordAndConfirm(installs: DiscordInstall[], operation: str
     startDiscord(install);
   }
   if (!IS_WINDOWS || targetInstalls.length === 0) return true;
-  const started = await waitUntilDiscordRunning();
+  // O Sunbird confere atualizacao antes de abrir o Phoenix, e baixa uns 40 MB quando tem uma.
+  const tries = targetInstalls.some(({ exePath }) => /\\sunbird\.exe$/i.test(exePath)) ? 240 : 40;
+  const started = await waitUntilDiscordRunning(tries);
   if (!started) {
-    logger.error("discord", "reinicio.timeout", { operation, timeout_ms: 10_000 });
+    logger.error("discord", "reinicio.timeout", { operation, timeout_ms: tries * 250 });
   }
   return started;
 }

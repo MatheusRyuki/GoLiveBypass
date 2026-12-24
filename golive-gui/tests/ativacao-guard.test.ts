@@ -269,7 +269,7 @@ describe("guarda de ativacao duplicada", () => {
   it("nao declara recuperacao concluida se o Discord nao voltar depois da rede", () => {
     const src = fs.readFileSync(path.resolve(process.cwd(), "electron/main.ts"), "utf8");
     const restart = src.slice(src.indexOf("async function startDiscordAndConfirm"), src.indexOf("function waitForWindowsRouteSettle"));
-    expect(restart).toContain("waitUntilDiscordRunning()");
+    expect(restart).toContain("await waitUntilDiscordRunning(tries)");
     expect(restart).toContain('"reinicio.timeout"');
 
     const deactivation = src.slice(src.indexOf("async function deactivateAll"), src.indexOf("function getStatus"));

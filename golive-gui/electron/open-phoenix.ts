@@ -2,35 +2,37 @@ import { promises as fs } from "fs";
 import path from "path";
 
 // O Phoenix oficial usa o mesmo nome do Discord comum (Discord.exe). So a pasta separa os dois:
-// Discord\phoenix-<versao>\ ou, quando instalado em pasta propria, DiscordPhoenix\app\ (#513).
-export function isPhoenixExecutable(exePath: string): boolean {
-  return /\\(?:phoenix-\d[^\\]*|DiscordPhoenix\\app)\\[^\\]+\.exe$/i.test(exePath);
+// Discord\phoenix-<versao>\ ou, pelo instalador proprio, DiscordPhoenix\app\ (#513). O Sunbird e um mod
+// do Phoenix, e so entra nele quando quem abre e o sunbird.exe.
+export function opensPhoenix(exePath: string): boolean {
+  return /\\(?:phoenix-\d[^\\]*|DiscordPhoenix\\app|Sunbird)\\[^\\]+\.exe$/i.test(exePath);
 }
 
-// O Windows nega abrir para escrita o exe de um processo vivo, e o Node devolve EBUSY. Nada e gravado.
-async function isRunning(exePath: string): Promise<boolean> {
+// O Windows nega abrir para escrita o exe ou a DLL de um processo vivo, e o Node devolve EBUSY. Nada e gravado.
+async function isInUse(target: string): Promise<boolean> {
   try {
-    await (await fs.open(exePath, "r+")).close();
+    await (await fs.open(target, "r+")).close();
     return false;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EBUSY";
   }
 }
 
-const realDisk = { listDirectory: (target: string): Promise<string[]> => fs.readdir(target), isRunning };
+const realDisk = { listDirectory: (target: string): Promise<string[]> => fs.readdir(target), isInUse };
 
 /**
- * O executavel do Phoenix aberto agora, por cliente (Discord, DiscordPTB, DiscordCanary). O tasklist
- * so da o nome, e a varredura que da o caminho usa o PowerShell, que estoura o prazo em maquina lenta
- * (#530, #537). Com o Discord comum tambem aberto nao devolve nada: ai vale o iniciador, como antes.
+ * Quais clientes (Discord, DiscordPTB, DiscordCanary) estao abertos agora. Quando so o Phoenix esta,
+ * vem junto o executavel que o traz de volta. O tasklist so da o nome, e a varredura que da o caminho
+ * usa o PowerShell, que estoura o prazo em maquina lenta (#530, #537). Com o Discord comum tambem
+ * aberto vale o iniciador, como antes.
  */
-export async function findOpenPhoenix(
+export async function findOpenDiscords(
   localAppData: string | undefined,
   flavours: readonly string[],
   disk: typeof realDisk = realDisk,
-): Promise<Map<string, string>> {
-  const open = new Map<string, string>();
-  if (!localAppData) return open;
+): Promise<{ flavour: string; phoenix?: string }[]> {
+  if (!localAppData) return [];
+  const open: { flavour: string; phoenix?: string }[] = [];
   for (const flavour of flavours) {
     const root = path.win32.join(localAppData, flavour);
     const versions = (await disk.listDirectory(root).catch(() => [])).filter((name) => /^(?:app|phoenix)-\d/i.test(name));
@@ -38,9 +40,12 @@ export async function findOpenPhoenix(
     const running: string[] = [];
     for (const folder of folders) {
       const exePath = path.win32.join(folder, `${flavour}.exe`);
-      if (await disk.isRunning(exePath)) running.push(exePath);
+      if (await disk.isInUse(exePath)) running.push(exePath);
     }
-    if (running.length > 0 && running.every(isPhoenixExecutable)) open.set(flavour, running[0]);
+    if (running.length === 0) continue;
+    if (!running.every(opensPhoenix)) open.push({ flavour });
+    else if (await disk.isInUse(path.win32.join(localAppData, "Sunbird", "phoenix.dll"))) open.push({ flavour, phoenix: path.win32.join(localAppData, "Sunbird", "sunbird.exe") });
+    else open.push({ flavour, phoenix: running[0] });
   }
   return open;
 }

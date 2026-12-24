@@ -1,5 +1,6 @@
 name: phoenix-windows
-# Só no fork: roda as funções reais do app num Windows de verdade, com um Discord de mentira. Não entra no PR.
+# Só no fork: roda as funções reais do app num Windows de verdade. Primeiro com programas de mentira,
+# depois com o Discord, o Phoenix, o Sunbird e o Vesktop oficiais. Não entra no PR.
 on:
   push:
     branches: [ci/teste-phoenix-windows]
@@ -7,13 +8,14 @@ permissions:
   contents: read
 jobs:
   phoenix:
-    name: ${{ matrix.versao }}
+    name: ${{ matrix.programas }} ${{ matrix.versao }}
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        versao: [antes, depois, sem-detached, com-windowsHide]
+        programas: [mentira, verdade]
+        versao: [antes, depois]
     defaults:
       run:
         shell: pwsh
@@ -30,11 +32,7 @@ jobs:
       - name: Código da versão testada
         shell: bash
         run: |
-          case "${{ matrix.versao }}" in
-            antes) git checkout -q fabb461 -- golive-gui ;;
-            sem-detached) sed -i 's/stdio: "ignore", detached: true, cwd/stdio: "ignore", cwd/' golive-gui/electron/main.ts ;;
-            com-windowsHide) sed -i 's/stdio: "ignore", detached: true, cwd/stdio: "ignore", detached: true, windowsHide: true, cwd/' golive-gui/electron/main.ts ;;
-          esac
+          if [ "${{ matrix.versao }}" = antes ]; then git checkout -q fabb461 -- golive-gui; fi
           grep -nE 'detached: true, |spawn\(install.exePath' -A2 golive-gui/electron/main.ts || true
           cat ci-phoenix/gancho.ts >> golive-gui/electron/main.ts
       - name: Montar o app
@@ -45,18 +43,37 @@ jobs:
           npx vite build
           if (!(Test-Path node_modules/electron/dist/electron.exe)) { throw "sem electron" }
       - name: Teste do projeto com um processo de verdade
-        if: matrix.versao == 'depois'
+        if: matrix.versao == 'depois' && matrix.programas == 'mentira'
         working-directory: golive-gui
         run: npx vitest run tests/windows-reopen-same-discord.test.ts
       - name: Programas de mentira
+        if: matrix.programas == 'mentira'
         run: |
           $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           $local = "C:\teste\João Silva\AppData\Local"
-          $pastas = "$local\Discord", "$local\Discord\app-1.0.9275", "$local\Discord\phoenix-2.0.101989", "$local\DiscordPhoenix\app", "C:\teste\lento"
+          $pastas = "$local\Discord", "$local\Discord\app-1.0.9275", "$local\Discord\phoenix-2.0.101989", "$local\DiscordPhoenix\app", "$local\vesktop", "$local\Sunbird", "C:\teste\lento"
           $pastas | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
           & $csc /nologo /target:winexe /out:C:\teste\Discord.exe ci-phoenix\Discord.cs; if ($LASTEXITCODE) { exit 1 }
+          & $csc /nologo /target:winexe "/out:$local\Sunbird\sunbird.exe" ci-phoenix\Sunbird.cs; if ($LASTEXITCODE) { exit 1 }
           & $csc /nologo /target:exe /out:C:\teste\lento\powershell.exe ci-phoenix\PowerShellLento.cs; if ($LASTEXITCODE) { exit 1 }
+          Set-Content -NoNewline "$local\Sunbird\demora.txt" 15000
+          Copy-Item "$env:SystemRoot\System32\version.dll" "$local\Sunbird\phoenix.dll"
           $pastas[0..3] | ForEach-Object { Copy-Item C:\teste\Discord.exe "$_\Discord.exe" }
-          Get-ChildItem C:\teste -Recurse -Filter *.exe | Select-Object -ExpandProperty FullName
-      - name: Rodar
-        run: node ci-phoenix/testar.mjs "${{ matrix.versao }}" "$pwd\golive-gui" ${{ startsWith(matrix.versao, 'sem-') && 'curto' || startsWith(matrix.versao, 'com-') && 'curto' || 'tudo' }}
+          Copy-Item C:\teste\Discord.exe "$local\vesktop\Vesktop.exe"
+          Get-ChildItem C:\teste -Recurse -Include *.exe, *.dll | Select-Object -ExpandProperty FullName
+      - name: Rodar com os programas de mentira
+        if: matrix.programas == 'mentira'
+        run: node ci-phoenix/testar.mjs "${{ matrix.versao }}" "$pwd\golive-gui"
+      - name: Baixar os programas de verdade
+        if: matrix.programas == 'verdade'
+        run: node ci-phoenix/baixar.mjs C:\baixados
+      - name: Rodar com os programas de verdade
+        if: matrix.programas == 'verdade'
+        run: node ci-phoenix/testar-real.mjs "${{ matrix.versao }}" "$pwd\golive-gui" C:\baixados C:\fotos
+      - name: Fotos da tela
+        if: matrix.programas == 'verdade' && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fotos-${{ matrix.versao }}
+          path: C:\fotos
+          retention-days: 5
