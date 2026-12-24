@@ -68,6 +68,7 @@ WIREGUARD_GO_CLI="${WIREGUARD_GO_CLI:-}"
 NETNS_NAME="discord-vpn"
 WG_IF="wg-discord"
 NONINTERACTIVE=0
+NO_SUDO=0
 # Janela curta para o namespace/interface e o primeiro caminho WireGuard se
 # acomodarem antes de o Electron do Discord iniciar o updater.
 TUNNEL_STARTUP_SETTLE_SECONDS=2
@@ -724,6 +725,9 @@ while [ $# -gt 0 ]; do
         # pkexec ou sudo interativo. Se nao houver autorizacao ja reutilizavel,
         # falham como telemetria indisponivel e deixam a sessao intacta.
         --non-interactive) NONINTERACTIVE=1 ;;
+        # Depois da primeira recusa do `sudo -n`, a GUI consulta com esta opcao: o sudo
+        # registra cada recusa no journal, mesmo com a saida descartada (#532).
+        --no-sudo) NO_SUDO=1 ;;
         --refresh-route) MODE="refresh" ;;
         --refresh-route-from) MODE="refresh"; WG_CONF_CLI="${2:-}"; shift ;;
         --check-update) MODE="check-update" ;;
@@ -1902,11 +1906,18 @@ elevate_readonly() {
     if [ "$(id -u)" -eq 0 ]; then
         "$@"
     elif [ "$NONINTERACTIVE" -eq 1 ]; then
+        [ "${NO_SUDO:-0}" -eq 0 ] || return 1
         have sudo || return 1
         "$SUDO_BIN" -n "$@"
     else
         elevate "$@"
     fi
+}
+
+# Da para ler o tunel agora sem pedir senha? Separa "sem permissao para consultar" de "tunel
+# inativo", que antes davam a mesma resposta.
+readonly_sudo_allowed() {
+    [ "${NO_SUDO:-0}" -eq 0 ] && have sudo && "$SUDO_BIN" -n true 2>/dev/null
 }
 # ======================= WireGuard de usuario (wireguard-go)
 # O modulo do kernel nao e a unica forma de existir um device WireGuard. Um kernel recem
@@ -3086,10 +3097,10 @@ wg_stats_json() {
     # --status continua sem pedir senha nem alterar o sistema.
     elif [ "$SUDO_AUTH_READY" -eq 1 ]; then
         dump="$(elevate ip netns exec "$NETNS_NAME" wg show "$WG_IF" dump 2>/dev/null)"
-    elif have sudo && "$SUDO_BIN" -n true 2>/dev/null; then
+    elif readonly_sudo_allowed; then
         dump="$("$SUDO_BIN" -n ip netns exec "$NETNS_NAME" wg show "$WG_IF" dump 2>/dev/null)"
     else
-        printf '{"ok":false,"error":"sem privilegio para ler (precisa root ou sudo sem senha)"}'
+        printf '{"ok":false,"permissionDenied":true,"error":"sem privilegio para ler (precisa root ou sudo sem senha)"}'
         return 0
     fi
     local linha2 handshake rx tx agora idade
@@ -4251,6 +4262,10 @@ wireguard_gateway_probe() {
         printf '%s\n' '{"ready":false,"state":"tunnel_down","error":"namespace inativo"}'
         return 1
     fi
+    if [ "$(id -u)" -ne 0 ] && [ "${NONINTERACTIVE:-0}" -eq 1 ] && ! readonly_sudo_allowed; then
+        printf '%s\n' '{"ready":false,"state":"permission_denied","permissionDenied":true,"error":"sem permissao para consultar o tunel"}'
+        return 1
+    fi
     if ! elevate_readonly ip netns exec "$NETNS_NAME" wg show "$WG_IF" >/dev/null 2>&1; then
         printf '%s\n' '{"ready":false,"state":"tunnel_down","error":"interface WireGuard inativa"}'
         return 1
@@ -4934,7 +4949,8 @@ if [ "$MODE" = "status" ]; then
             discord_pid=""
             if discord_pid="$(discord_pid_flav "$flav" "$id" "$resources" 2>/dev/null)"; then
                 running="sim"
-                if netns_pid="$(discord_netns_pid_flav "$flav" "$id" "$resources")"; then
+                # Sem namespace nao ha o que provar, e a prova elevada so geraria recusas do sudo.
+                if [ "$netns_json" = true ] && netns_pid="$(discord_netns_pid_flav "$flav" "$id" "$resources")"; then
                     in_namespace="sim"
                     discord_pid="$netns_pid"
                 fi

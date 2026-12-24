@@ -1,0 +1,95 @@
+name: sudo-journal
+# Só no fork: abre o app de verdade, ativa com um servidor WireGuard local e conta o que o sudo
+# escreve no journal com o app em segundo plano. Não entra no PR.
+on:
+  push:
+    branches: [ci/teste-sudo-journal]
+permissions:
+  contents: read
+concurrency:
+  group: sudo-journal
+  cancel-in-progress: true
+jobs:
+  contar:
+    name: ${{ matrix.versao }}, sudo ${{ matrix.modo }}
+    # O 24.04 traz o sudo clássico. O 26.04 traz o sudo-rs, que não registra a recusa do mesmo jeito.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        versao: [antes, depois]
+        modo: [senha, livre]
+    env:
+      BASE: fabb461
+      VERSAO: ${{ matrix.versao }}
+      MODO: ${{ matrix.modo }}
+      MINUTOS: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: golive-gui/package-lock.json
+      - name: Código da versão medida
+        run: |
+          if [ "$VERSAO" = antes ]; then git checkout -q "$BASE" -- golive-gui standalone; fi
+          git diff --cached --stat "$BASE" -- golive-gui/electron standalone | tail -n 5
+          echo "usa a pausa: $(grep -c 'no-sudo' standalone/golivebypass-standalone.sh || true)"
+      - name: Montar o app
+        working-directory: golive-gui
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsc
+          npx vite build
+      - name: Preparar a máquina
+        run: bash ci-sudo/preparar.sh
+      - name: Abrir o app, ativar e contar
+        run: bash ci-sudo/rodar.sh
+  suite:
+    name: suíte da GUI e testes de shell
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: golive-gui/package-lock.json
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tools/proton-confgen/go.mod
+          cache-dependency-path: tools/proton-confgen/go.sum
+      - run: npm ci --no-audit --no-fund
+        working-directory: golive-gui
+      - name: Tipos e suíte inteira
+        working-directory: golive-gui
+        run: |
+          npx tsc --noEmit
+          npm run typecheck:electron
+          npx vitest run
+      - name: Testes de shell que pedem wg e rg, antes e depois
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ripgrep wireguard-tools dash >/dev/null
+          mkdir -p ../base && git archive fabb461 | tar x -C ../base
+          ruim=0
+          for t in tests/test-posix.sh tests/test-linux-*.sh; do
+            case "$t" in *matrix*|*vm.sh|*userspace*) continue ;; esac
+            if head -n 1 "$t" | grep -q bash; then casca=bash; else casca=sh; fi
+            for d in ../base .; do
+              (cd "$d" && timeout 180 $casca "$t" >/tmp/t.txt 2>&1); rc=$?
+              echo "$t em $d: $rc"
+              if [ "$d" = . ] && [ $rc -ne 0 ] && [ "${antes:-1}" -eq 0 ]; then ruim=1; tail -n 15 /tmp/t.txt; fi
+              antes=$rc
+            done
+          done
+          exit $ruim
