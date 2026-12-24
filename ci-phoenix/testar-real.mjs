@@ -31,15 +31,23 @@ async function caso(nome, abrirPrograma, vezes = 1) {
   await rodarApp({ versao, nome, gui, vezes, espera: 15_000, foto: (passo) => fotografar(`${numero}-${passo}`) });
 }
 
-// O Discord comum, pelo instalador oficial. Ele abre o Discord no fim.
+// O Discord comum, pelo instalador oficial. Fechar qualquer coisa antes de ele acabar deixa a
+// instalação quebrada, então espera o instalador sair e a primeira abertura chegar no login.
 console.log('instalando o Discord comum');
+const inicio = Date.now();
+const segundos = () => `${Math.round((Date.now() - inicio) / 1000)} s`;
 abrir(path.join(baixados, 'DiscordSetup.exe'), ['-s']);
 const instalado = () => fs.existsSync(path.join(LOCAL, 'Discord\\Discord.exe')) && fs.readdirSync(path.join(LOCAL, 'Discord')).some((n) => /^app-\d/.test(n));
 if (!await esperar(instalado, 180)) console.log('    o Discord comum não instalou em 3 min');
-await dorme(20_000);
+const instalando = () => /\d/.test(powershell("(Get-Process DiscordSetup,Update,updater_bootstrap -ErrorAction SilentlyContinue).Id"));
+if (!await esperar(() => !instalando(), 150)) console.log('    o instalador não saiu sozinho');
+console.log(`    instalador terminou em ${segundos()} | ${abertos()}`);
+if (abertos() === 'nada') abrir(path.join(LOCAL, 'Discord\\Discord.exe'));
+await esperar(() => /com janela: (?!Discord Updater|sem título)/.test(abertos()), 120);
+await dorme(15_000);
 fotografar('0-discord-instalado');
+console.log(`    primeira abertura em ${segundos()} | ${abertos()}`);
 fechar();
-spawnSync('taskkill', ['/F', '/IM', 'DiscordSetup.exe'], { stdio: 'ignore' });
 console.log(`    pasta do Discord: ${fs.existsSync(path.join(LOCAL, 'Discord')) ? fs.readdirSync(path.join(LOCAL, 'Discord')).join(' ') : 'não existe'}`);
 
 // O Phoenix, na pasta em que o atualizador do Discord o deixa.
@@ -50,6 +58,8 @@ await caso('Discord comum de verdade', () => abrir(path.join(LOCAL, 'Discord\\Di
 // O Sunbird, com o Phoenix na pasta em que ele mesmo instala.
 fs.mkdirSync(path.dirname(PROPRIA), { recursive: true });
 fs.cpSync(path.join(baixados, 'files'), PROPRIA, { recursive: true });
+fechar();
+await dorme(2000);
 abrir(path.join(baixados, 'sunbird-setup.exe'), ['--discord', path.dirname(PROPRIA)]);
 await esperar(() => /com o Sunbird/.test(abertos()), 120);
 await dorme(10_000);
@@ -61,6 +71,16 @@ await caso('Phoenix de verdade com o Sunbird, fecha duas vezes', () => abrir(SUN
 spawnSync(path.join(baixados, 'vesktop-setup.exe'), ['/S'], { stdio: 'ignore', timeout: 180_000 });
 const VESKTOP = [path.join(LOCAL, 'vesktop\\Vesktop.exe'), path.join(LOCAL, 'Programs\\vesktop\\Vesktop.exe')].find((p) => fs.existsSync(p));
 console.log(`    Vesktop em: ${VESKTOP?.replace(LOCAL, '%LOCALAPPDATA%') ?? 'não instalou'}`);
-if (VESKTOP) await caso('Vesktop de verdade', () => abrir(VESKTOP));
+// Já configurado, como no computador de quem usa. Sem isso ele abre a tela de boas-vindas.
+const dadosVesktop = path.join(process.env.APPDATA, 'vesktop');
+fechar();
+await dorme(2000);
+fs.mkdirSync(dadosVesktop, { recursive: true });
+fs.writeFileSync(path.join(dadosVesktop, 'state.json'), JSON.stringify({ firstLaunch: false }));
+fs.writeFileSync(path.join(dadosVesktop, 'settings.json'), JSON.stringify({ discordBranch: 'stable', minimizeToTray: false, arRPC: false }));
+if (VESKTOP) {
+  await caso('Vesktop de verdade', () => abrir(VESKTOP));
+  await caso('Vesktop de verdade, fecha duas vezes', () => abrir(VESKTOP), 2);
+}
 fechar();
 mostrarLog(LOCAL);

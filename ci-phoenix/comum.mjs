@@ -12,16 +12,16 @@ export const abrir = (exe, args = []) => spawn(exe, args, { detached: true, stdi
 
 /** Uma pasta por programa aberto, se alguma janela dele aparece, e se a DLL do Sunbird está dentro. */
 export function abertos() {
-  const cmd = "Get-Process Discord,Vesktop -ErrorAction SilentlyContinue | ForEach-Object { $_.Path + '|' + $_.MainWindowHandle + '|' + ($_.Modules.ModuleName -contains 'phoenix.dll') }";
+  const cmd = "Get-Process Discord,Vesktop -ErrorAction SilentlyContinue | ForEach-Object { $_.Path + '|' + $_.MainWindowHandle + '|' + ($_.Modules.ModuleName -contains 'phoenix.dll') + '|' + $_.MainWindowTitle }";
   const pastas = new Map();
   for (const linha of powershell(cmd).split(/\r?\n/).filter(Boolean)) {
-    const [exe, janela, sunbird] = linha.split('|');
+    const [exe, janela, sunbird, titulo] = linha.split('|');
     const pasta = path.win32.basename(path.win32.dirname(exe));
     const visto = pastas.get(pasta) ?? { janela: false, sunbird: false };
-    pastas.set(pasta, { janela: visto.janela || janela !== '0', sunbird: visto.sunbird || sunbird === 'True' });
+    pastas.set(pasta, { janela: visto.janela || (janela !== '0' && (titulo || 'sem título')), sunbird: visto.sunbird || sunbird === 'True' });
   }
   if (pastas.size === 0) return 'nada';
-  return [...pastas].map(([pasta, v]) => `${pasta} ${v.janela ? '(com janela)' : '(SEM janela)'}${v.sunbird ? ' (com o Sunbird)' : ''}`).join(' + ');
+  return [...pastas].map(([pasta, v]) => `${pasta} ${v.janela ? `(com janela: ${v.janela.slice(0, 40)})` : '(SEM janela)'}${v.sunbird ? ' (com o Sunbird)' : ''}`).join(' + ');
 }
 
 /** Fecha e reabre pelas funções reais do app, espera ele sair e conta o que ficou aberto em cada momento. */
@@ -50,5 +50,5 @@ export async function rodarApp({ versao, nome, gui, env = {}, vezes = 1, espera 
 
 export function mostrarLog(local) {
   const log = path.join(local, 'GoLiveBypass\\logs\\gui.log');
-  if (fs.existsSync(log)) console.log(fs.readFileSync(log, 'utf8').split(/\r?\n/).filter((l) => /\] \[discord\] (inicio|reinicio)/.test(l)).map((l) => `    log: ${l.slice(0, 200)}`).join('\n'));
+  if (fs.existsSync(log)) console.log(fs.readFileSync(log, 'utf8').split(/\r?\n/).filter((l) => /\]\s*\[discord\] (inicio|reinicio)/.test(l)).map((l) => `    log: ${l.slice(0, 200)}`).join('\n'));
 }
