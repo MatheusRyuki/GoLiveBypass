@@ -1,0 +1,62 @@
+name: phoenix-windows
+# Só no fork: roda as funções reais do app num Windows de verdade, com um Discord de mentira. Não entra no PR.
+on:
+  push:
+    branches: [ci/teste-phoenix-windows]
+permissions:
+  contents: read
+jobs:
+  phoenix:
+    name: ${{ matrix.versao }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        versao: [antes, depois, sem-detached, com-windowsHide]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: golive-gui/package-lock.json
+      - name: Código da versão testada
+        shell: bash
+        run: |
+          case "${{ matrix.versao }}" in
+            antes) git checkout -q fabb461 -- golive-gui ;;
+            sem-detached) sed -i 's/stdio: "ignore", detached: true, cwd/stdio: "ignore", cwd/' golive-gui/electron/main.ts ;;
+            com-windowsHide) sed -i 's/stdio: "ignore", detached: true, cwd/stdio: "ignore", detached: true, windowsHide: true, cwd/' golive-gui/electron/main.ts ;;
+          esac
+          grep -nE 'detached: true, |spawn\(install.exePath' -A2 golive-gui/electron/main.ts || true
+          cat ci-phoenix/gancho.ts >> golive-gui/electron/main.ts
+      - name: Montar o app
+        working-directory: golive-gui
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/electron/install.js
+          npx vite build
+          if (!(Test-Path node_modules/electron/dist/electron.exe)) { throw "sem electron" }
+      - name: Teste do projeto com um processo de verdade
+        if: matrix.versao == 'depois'
+        working-directory: golive-gui
+        run: npx vitest run tests/windows-reopen-same-discord.test.ts
+      - name: Programas de mentira
+        run: |
+          $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          $local = "C:\teste\João Silva\AppData\Local"
+          $pastas = "$local\Discord", "$local\Discord\app-1.0.9275", "$local\Discord\phoenix-2.0.101989", "$local\DiscordPhoenix\app", "C:\teste\lento"
+          $pastas | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
+          & $csc /nologo /target:winexe /out:C:\teste\Discord.exe ci-phoenix\Discord.cs; if ($LASTEXITCODE) { exit 1 }
+          & $csc /nologo /target:exe /out:C:\teste\lento\powershell.exe ci-phoenix\PowerShellLento.cs; if ($LASTEXITCODE) { exit 1 }
+          $pastas[0..3] | ForEach-Object { Copy-Item C:\teste\Discord.exe "$_\Discord.exe" }
+          Get-ChildItem C:\teste -Recurse -Filter *.exe | Select-Object -ExpandProperty FullName
+      - name: Rodar
+        run: node ci-phoenix/testar.mjs "${{ matrix.versao }}" "$pwd\golive-gui" ${{ startsWith(matrix.versao, 'sem-') && 'curto' || startsWith(matrix.versao, 'com-') && 'curto' || 'tudo' }}
