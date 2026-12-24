@@ -32,6 +32,8 @@ export async function findOpenDiscords(
   disk: typeof realDisk = realDisk,
 ): Promise<{ flavour: string; phoenix?: string }[]> {
   if (!localAppData) return [];
+  const sunbird = path.win32.join(localAppData, "Sunbird");
+  const sunbirdInUse = await disk.isInUse(path.win32.join(sunbird, "phoenix.dll"));
   const open: { flavour: string; phoenix?: string }[] = [];
   for (const flavour of flavours) {
     const root = path.win32.join(localAppData, flavour);
@@ -44,8 +46,7 @@ export async function findOpenDiscords(
     }
     if (running.length === 0) continue;
     if (!running.every(opensPhoenix)) open.push({ flavour });
-    else if (await disk.isInUse(path.win32.join(localAppData, "Sunbird", "phoenix.dll"))) open.push({ flavour, phoenix: path.win32.join(localAppData, "Sunbird", "sunbird.exe") });
-    else open.push({ flavour, phoenix: running[0] });
+    else open.push({ flavour, phoenix: sunbirdInUse ? path.win32.join(sunbird, "sunbird.exe") : running[0] });
   }
   return open;
 }

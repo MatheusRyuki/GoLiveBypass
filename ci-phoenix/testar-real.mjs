@@ -31,19 +31,18 @@ async function caso(nome, abrirPrograma, vezes = 1) {
   await rodarApp({ versao, nome, gui, vezes, espera: 15_000, foto: (passo) => fotografar(`${numero}-${passo}`) });
 }
 
-// O Discord comum, pelo instalador oficial. Fechar qualquer coisa antes de ele acabar deixa a
-// instalação quebrada, então espera o instalador sair e a primeira abertura chegar no login.
+// O Discord comum, pelo instalador oficial e com a janela dele, como uma pessoa faz. No modo
+// silencioso, ou fechando antes do fim, o Discord passa a abrir com um erro do próprio atualizador.
+// A janela desse erro se chama "discord", e a do login, "Discord".
 console.log('instalando o Discord comum');
 const inicio = Date.now();
 const segundos = () => `${Math.round((Date.now() - inicio) / 1000)} s`;
-abrir(path.join(baixados, 'DiscordSetup.exe'), ['-s']);
+abrir(path.join(baixados, 'DiscordSetup.exe'));
 const instalado = () => fs.existsSync(path.join(LOCAL, 'Discord\\Discord.exe')) && fs.readdirSync(path.join(LOCAL, 'Discord')).some((n) => /^app-\d/.test(n));
 if (!await esperar(instalado, 180)) console.log('    o Discord comum não instalou em 3 min');
-const instalando = () => /\d/.test(powershell("(Get-Process DiscordSetup,Update,updater_bootstrap -ErrorAction SilentlyContinue).Id"));
-if (!await esperar(() => !instalando(), 150)) console.log('    o instalador não saiu sozinho');
-console.log(`    instalador terminou em ${segundos()} | ${abertos()}`);
-if (abertos() === 'nada') abrir(path.join(LOCAL, 'Discord\\Discord.exe'));
-await esperar(() => /com janela: (?!Discord Updater|sem título)/.test(abertos()), 120);
+const noLogin = () => /com janela: (?!Discord Updater|discord\)|sem título)/.test(abertos());
+if (!await esperar(noLogin, 150)) console.log(`    o Discord comum não chegou no login sozinho | ${abertos()}`);
+if (abertos() === 'nada') { abrir(path.join(LOCAL, 'Discord\\Discord.exe')); await esperar(noLogin, 60); }
 await dorme(15_000);
 fotografar('0-discord-instalado');
 console.log(`    primeira abertura em ${segundos()} | ${abertos()}`);

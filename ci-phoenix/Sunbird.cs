@@ -4,7 +4,7 @@ static class SunbirdFalso {
   [STAThread] static void Main() {
     try {
       string pasta = Path.GetDirectoryName(Application.ExecutablePath);
-      Thread.Sleep(int.Parse(File.ReadAllText(Path.Combine(pasta, "demora.txt"))));
+      Thread.Sleep(15000);
       string phoenix = Path.Combine(Path.GetDirectoryName(pasta), "DiscordPhoenix", "app", "Discord.exe");
       Environment.SetEnvironmentVariable("TESTE_DLL", Path.Combine(pasta, "phoenix.dll"));
       Process p = Process.Start(new ProcessStartInfo(phoenix) { UseShellExecute = false });

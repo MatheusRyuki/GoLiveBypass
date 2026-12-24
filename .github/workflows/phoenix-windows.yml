@@ -56,7 +56,6 @@ jobs:
           & $csc /nologo /target:winexe /out:C:\teste\Discord.exe ci-phoenix\Discord.cs; if ($LASTEXITCODE) { exit 1 }
           & $csc /nologo /target:winexe "/out:$local\Sunbird\sunbird.exe" ci-phoenix\Sunbird.cs; if ($LASTEXITCODE) { exit 1 }
           & $csc /nologo /target:exe /out:C:\teste\lento\powershell.exe ci-phoenix\PowerShellLento.cs; if ($LASTEXITCODE) { exit 1 }
-          Set-Content -NoNewline "$local\Sunbird\demora.txt" 15000
           Copy-Item "$env:SystemRoot\System32\version.dll" "$local\Sunbird\phoenix.dll"
           $pastas[0..3] | ForEach-Object { Copy-Item C:\teste\Discord.exe "$_\Discord.exe" }
           Copy-Item C:\teste\Discord.exe "$local\vesktop\Vesktop.exe"
