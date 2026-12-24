@@ -44,8 +44,10 @@ jobs:
         working-directory: golive-gui
         run: |
           npm ci --no-audit --no-fund
+          node node_modules/electron/install.js
           npx tsc
           npx vite build
+          test -x node_modules/electron/dist/electron
       - name: Preparar a máquina
         run: bash ci-sudo/preparar.sh
       - name: Abrir o app, ativar e contar
@@ -86,7 +88,7 @@ jobs:
             case "$t" in *matrix*|*vm.sh|*userspace*) continue ;; esac
             if head -n 1 "$t" | grep -q bash; then casca=bash; else casca=sh; fi
             for d in ../base .; do
-              (cd "$d" && timeout 180 $casca "$t" >/tmp/t.txt 2>&1); rc=$?
+              rc=0; (cd "$d" && timeout 180 $casca "$t" >/tmp/t.txt 2>&1) || rc=$?
               echo "$t em $d: $rc"
               if [ "$d" = . ] && [ $rc -ne 0 ] && [ "${antes:-1}" -eq 0 ]; then ruim=1; tail -n 15 /tmp/t.txt; fi
               antes=$rc

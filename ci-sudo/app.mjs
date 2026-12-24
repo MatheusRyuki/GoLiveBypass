@@ -16,6 +16,7 @@ const app = spawn(`${APP}/node_modules/electron/dist/electron`,
   [`--remote-debugging-port=${PORTA}`, '--remote-allow-origins=*', '--disable-gpu', APP],
   { stdio: ['ignore', log, log] });
 let saiu = '';
+app.on('error', (e) => { saiu = e.message; });
 app.on('exit', (codigo, sinal) => { saiu = `código ${codigo}, sinal ${sinal}`; });
 
 async function paginas() {
