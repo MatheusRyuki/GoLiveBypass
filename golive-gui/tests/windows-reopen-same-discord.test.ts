@@ -53,7 +53,7 @@ function machine(options: { preferred?: string; localAppData?: string } = {}) {
   ];
   const spawned: { exe: string; args: string[]; options: Record<string, unknown> }[] = [];
   const logged: unknown[] = [];
-  const waits: number[] = [];
+  const waits: number[][] = [];
   let open: string[] = [];
   let tasklistFails = false;
   const disk = {
@@ -78,12 +78,12 @@ function machine(options: { preferred?: string; localAppData?: string } = {}) {
     diskFs: { existsSync: (target: string) => files.has(target) },
     logger: { info: (_scope: string, event: string, data: unknown) => { if (event === "inicio") logged.push(data); }, warn: () => {}, error: () => {} },
     discordscan: { sanitizeDiscoveryPath },
-    waitUntilDiscordRunning: async (tries: number) => { waits.push(tries); return true; },
+    waitUntilDiscordRunning: async (...args: number[]) => { waits.push(args); return true; },
     waitUntilDiscordGone: async () => open.length === 0,
     waitUntilDiscordUpdaterGone: async () => true,
     killDiscordUpdater: async () => {},
     execFileTextAsync: async (_file: string, args: string[]) => {
-      open = open.filter((file) => file !== SUNBIRD_DLL && path.win32.basename(file).toLowerCase() !== args.at(-1)!.toLowerCase());
+      open = open.filter((file) => !file.startsWith(SUNBIRD_DLL) && path.win32.basename(file).toLowerCase() !== args.at(-1)!.toLowerCase());
     },
     listRunningImageNamesAsync: async () => (tasklistFails ? null : new Set(open.map((exe) => path.win32.basename(exe).toLowerCase()))),
     spawn: (exe: string, args: string[], spawnOptions: Record<string, unknown>) => {
@@ -115,11 +115,16 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
     });
   });
 
-  it("vale tambem com o cliente Discord escolhido na lista", async () => {
-    const pc = machine({ preferred: "Discord" });
-    pc.userOpens(PHOENIX);
-    await pc.close();
-    expect((await pc.reopen()).exe).toBe(PHOENIX);
+  it("vale tambem com o cliente escolhido na lista", async () => {
+    const stable = machine({ preferred: "Discord" });
+    stable.userOpens(PHOENIX);
+    await stable.close();
+    expect((await stable.reopen()).exe).toBe(PHOENIX);
+
+    const ptb = machine({ preferred: "DiscordPTB" });
+    ptb.userOpens(COMMON, PTB_PHOENIX);
+    await ptb.close();
+    expect((await ptb.reopen()).exe).toBe(PTB_PHOENIX);
   });
 
   it("reabre o Phoenix instalado em pasta propria", async () => {
@@ -130,14 +135,15 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
   });
 
   it("com o Sunbird, reabre pelo sunbird.exe e espera ele se atualizar", async () => {
-    for (const exe of [PHOENIX, PHOENIX_OWN_FOLDER]) {
+    // A .old e a DLL em uso depois que o Sunbird se atualiza com o Phoenix aberto.
+    for (const opened of [[PHOENIX, SUNBIRD_DLL], [PHOENIX_OWN_FOLDER, SUNBIRD_DLL], [PHOENIX, `${SUNBIRD_DLL}.old`]]) {
       const pc = machine();
-      pc.userOpens(exe, SUNBIRD_DLL);
+      pc.userOpens(...opened);
       await pc.close();
       expect(await pc.reopen()).toEqual({
         exe: SUNBIRD, args: [], options: { stdio: "ignore", detached: true, cwd: path.win32.dirname(SUNBIRD) },
       });
-      expect(pc.waits).toEqual([240]);
+      expect(pc.waits).toEqual([[240, 250, 60_000]]);
     }
   });
 
@@ -199,7 +205,7 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
     pc.userOpens(COMMON);
     await pc.close();
     expect(await pc.reopen()).toEqual({ exe: LAUNCHER, args: ["--disable-quic"], options: { stdio: "ignore", windowsHide: true } });
-    expect(pc.waits).toEqual([40]);
+    expect(pc.waits).toEqual([[]]);
   });
 
   it("o Vesktop abre solto do app, para nao fechar junto com ele", async () => {
@@ -212,11 +218,13 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
   });
 
   it("com os dois abertos, mantem o iniciador e abre um cliente so", async () => {
-    const pc = machine();
-    pc.userOpens(PHOENIX, COMMON);
-    await pc.close();
-    expect((await pc.reopen()).exe).toBe(LAUNCHER);
-    expect(pc.spawned).toHaveLength(1);
+    for (const phoenix of [PHOENIX, PTB_PHOENIX]) {
+      const pc = machine();
+      pc.userOpens(phoenix, COMMON);
+      await pc.close();
+      expect((await pc.reopen()).exe).toBe(LAUNCHER);
+      expect(pc.spawned).toHaveLength(1);
+    }
   });
 
   it("outro cliente escolhido na lista vence o Phoenix que estava aberto", async () => {

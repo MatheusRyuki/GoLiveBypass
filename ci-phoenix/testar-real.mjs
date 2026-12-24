@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { abertos, abrir, dorme, fechar, mostrarLog, powershell, rodarApp } from './comum.mjs';
+import { abertos, abrir, dorme, fechar, mostrarLog, powershell, rodarApp, trocarDll } from './comum.mjs';
 
 const [versao, gui, baixados, fotos] = process.argv.slice(2);
 const LOCAL = process.env.LOCALAPPDATA;
@@ -21,13 +21,14 @@ const fotografar = (rotulo) => {
 };
 const esperar = async (pronto, segundos) => { for (let i = 0; i < segundos; i += 1) { if (pronto()) return true; await dorme(1000); } return false; };
 
-async function caso(nome, abrirPrograma, vezes = 1) {
+async function caso(nome, abrirPrograma, vezes = 1, depoisDeAbrir = () => {}) {
   numero += 1;
   fechar();
   await dorme(2000);
   abrirPrograma();
   if (!await esperar(() => /com janela/.test(abertos()), 90)) console.log(`    ${nome}: nenhuma janela em 90 s (${abertos()})`);
   await dorme(10_000);
+  depoisDeAbrir();
   await rodarApp({ versao, nome, gui, vezes, espera: 15_000, foto: (passo) => fotografar(`${numero}-${passo}`) });
 }
 
@@ -65,6 +66,7 @@ await dorme(10_000);
 fotografar('0-sunbird-instalado');
 console.log(`    Sunbird instalado: ${fs.existsSync(path.dirname(SUNBIRD)) ? fs.readdirSync(path.dirname(SUNBIRD)).join(' ') : 'não'} | ${abertos()}`);
 await caso('Phoenix de verdade com o Sunbird, fecha duas vezes', () => abrir(SUNBIRD), 2);
+await caso('Sunbird de verdade que se atualizou com o Phoenix aberto', () => abrir(SUNBIRD), 1, () => trocarDll(path.dirname(SUNBIRD)));
 
 // O Vesktop, sem o Discord comum rodando.
 spawnSync(path.join(baixados, 'vesktop-setup.exe'), ['/S'], { stdio: 'ignore', timeout: 180_000 });

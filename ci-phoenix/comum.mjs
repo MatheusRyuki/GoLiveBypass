@@ -10,6 +10,14 @@ export const powershell = (cmd) => execFileSync(PS, ['-NoProfile', '-Command', `
 export const fechar = () => { for (const exe of ['sunbird.exe', 'Discord.exe', 'discord_media.exe', 'Vesktop.exe']) spawnSync('taskkill', ['/F', '/T', '/IM', exe], { stdio: 'ignore' }); };
 export const abrir = (exe, args = []) => spawn(exe, args, { detached: true, stdio: 'ignore', cwd: path.dirname(exe) }).unref();
 
+/** O que o Sunbird faz quando se atualiza com o Phoenix aberto: a DLL em uso vira .old e entra uma nova. */
+export function trocarDll(pasta) {
+  const dll = path.join(pasta, 'phoenix.dll');
+  fs.rmSync(`${dll}.old`, { force: true });
+  fs.renameSync(dll, `${dll}.old`);
+  fs.copyFileSync(`${dll}.old`, dll);
+}
+
 /** Uma pasta por programa aberto, se alguma janela dele aparece, e se a DLL do Sunbird está dentro. */
 export function abertos() {
   const cmd = "Get-Process Discord,Vesktop -ErrorAction SilentlyContinue | ForEach-Object { $_.Path + '|' + $_.MainWindowHandle + '|' + ($_.Modules.ModuleName -contains 'phoenix.dll') + '|' + $_.MainWindowTitle }";

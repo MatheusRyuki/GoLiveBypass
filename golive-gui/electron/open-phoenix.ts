@@ -33,7 +33,8 @@ export async function findOpenDiscords(
 ): Promise<{ flavour: string; phoenix?: string }[]> {
   if (!localAppData) return [];
   const sunbird = path.win32.join(localAppData, "Sunbird");
-  const sunbirdInUse = await disk.isInUse(path.win32.join(sunbird, "phoenix.dll"));
+  // Quando o Sunbird se atualiza com o Phoenix aberto, a DLL em uso vira .old e a nova entra no lugar.
+  const sunbirdInUse = await disk.isInUse(path.win32.join(sunbird, "phoenix.dll")) || await disk.isInUse(path.win32.join(sunbird, "phoenix.dll.old"));
   const open: { flavour: string; phoenix?: string }[] = [];
   for (const flavour of flavours) {
     const root = path.win32.join(localAppData, flavour);

@@ -1180,8 +1180,8 @@ async function waitUntilDiscordGone(tries = 40, delayMs = 250) {
   return waitForProcessStopped(() => discordProcessStateAsync(), { attempts: tries, delayMs });
 }
 
-async function waitUntilDiscordRunning(tries = 40, delayMs = 250) {
-  return waitForProcessRunning(() => discordProcessStateAsync(), { attempts: tries, delayMs });
+async function waitUntilDiscordRunning(tries = 40, delayMs = 250, timeoutMs?: number) {
+  return waitForProcessRunning(() => discordProcessStateAsync(), { attempts: tries, delayMs, timeoutMs });
 }
 
 function discordDidNotStop(): never {
@@ -1427,11 +1427,12 @@ function startWindowsRouteWatchdog() {
 // fechado (por exemplo, se o updater removeu o exe entre scan e spawn).
 async function startDiscordAndConfirm(installs: DiscordInstall[], operation: string): Promise<boolean> {
   // O Discord.exe da raiz e so um iniciador, e abria o Discord comum mesmo com o Phoenix em uso
-  // (#530, #537). A escolha fica com o primeiro de cada cliente, entao o Phoenix que estava aberto
-  // entra na frente.
+  // (#530, #537). O Phoenix que estava aberto entra no lugar do iniciador do mesmo cliente, e tambem
+  // no fim, para quando a varredura volta vazia.
   const openPhoenix = lastOpenPhoenixBeforeKill.filter(({ exePath }) => diskFs.existsSync(exePath));
+  const candidates = [...installs.map((install) => openPhoenix.find(({ flavour }) => flavour === install.flavour) ?? install), ...openPhoenix];
   const targetInstalls = IS_WINDOWS
-    ? selectLaunchInstalls([...openPhoenix, ...installs], getPreferredDiscordClient(), lastRunningFlavoursBeforeKill)
+    ? selectLaunchInstalls(candidates, getPreferredDiscordClient(), lastRunningFlavoursBeforeKill)
     : installs;
   lastRunningFlavoursBeforeKill = [];
   lastOpenPhoenixBeforeKill = [];
@@ -1443,10 +1444,10 @@ async function startDiscordAndConfirm(installs: DiscordInstall[], operation: str
   }
   if (!IS_WINDOWS || targetInstalls.length === 0) return true;
   // O Sunbird confere atualizacao antes de abrir o Phoenix, e baixa uns 40 MB quando tem uma.
-  const tries = targetInstalls.some(({ exePath }) => /\\sunbird\.exe$/i.test(exePath)) ? 240 : 40;
-  const started = await waitUntilDiscordRunning(tries);
+  const sunbird = targetInstalls.some(({ exePath }) => /\\sunbird\.exe$/i.test(exePath));
+  const started = await (sunbird ? waitUntilDiscordRunning(240, 250, 60_000) : waitUntilDiscordRunning());
   if (!started) {
-    logger.error("discord", "reinicio.timeout", { operation, timeout_ms: tries * 250 });
+    logger.error("discord", "reinicio.timeout", { operation, timeout_ms: sunbird ? 60_000 : 10_000 });
   }
   return started;
 }
