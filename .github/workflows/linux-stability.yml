@@ -5,6 +5,8 @@ name: linux-stability
 # porque depende de uma VM preparada e de uma sessao que nao deve entrar no CI.
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/teste-sudo-journal]
   pull_request:
     paths:
       - 'standalone/**'

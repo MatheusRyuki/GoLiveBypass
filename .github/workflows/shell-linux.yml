@@ -1,0 +1,31 @@
+name: shell-linux
+# Só no fork: os dois testes de shell que criam namespaces, com a versão atual e com a corrigida.
+on:
+  push:
+    branches: [ci/teste-sudo-journal]
+permissions:
+  contents: read
+jobs:
+  shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ripgrep wireguard-tools >/dev/null
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          sudo mkdir -p /etc/netns
+          sudo modprobe wireguard
+          mkdir -p ../base && git archive fabb461 | tar x -C ../base
+          ruim=0
+          for t in tests/test-linux-netns-detection.sh tests/test-linux-wireguard-diagnostic.sh; do
+            for d in ../base .; do
+              rc=0; (cd "$d" && timeout 180 bash "$t" >/tmp/t.txt 2>&1) || rc=$?
+              echo "$t em $d: $rc"; tail -n 8 /tmp/t.txt | sed 's/^/    | /'
+              if [ "$d" = . ] && [ $rc -ne 0 ]; then ruim=1; fi
+            done
+          done
+          exit $ruim

@@ -2,8 +2,7 @@ name: sudo-journal
 # Só no fork: abre o app de verdade, ativa com um servidor WireGuard local e conta o que o sudo
 # escreve no journal com o app em segundo plano. Não entra no PR.
 on:
-  push:
-    branches: [ci/teste-sudo-journal]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
