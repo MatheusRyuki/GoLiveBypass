@@ -306,7 +306,7 @@ async function captureRunningFlavoursBeforeKill(): Promise<void> {
   if (!IS_WINDOWS) return;
   const imagens = await listRunningImageNamesAsync();
   const discords = await findOpenDiscords(process.env.LOCALAPPDATA, FLAVOURS);
-  // O tasklist tambem falha em maquina lenta (#530). Sem ele, vale o que o disco mostrou.
+  // O tasklist tambem falhou no log do #530. Sem ele, vale o que o disco mostrou.
   const abertos = imagens ? runningFlavoursFromImages(imagens) : discords.map(({ flavour }) => flavour);
   // Otimizar a rota fecha o Discord para medir e de novo para trocar. Na segunda vez nao ha nada
   // aberto, e continua valendo o que a primeira viu, ate startDiscordAndConfirm usar.
@@ -1180,8 +1180,8 @@ async function waitUntilDiscordGone(tries = 40, delayMs = 250) {
   return waitForProcessStopped(() => discordProcessStateAsync(), { attempts: tries, delayMs });
 }
 
-async function waitUntilDiscordRunning(tries = 40, delayMs = 250, timeoutMs?: number) {
-  return waitForProcessRunning(() => discordProcessStateAsync(), { attempts: tries, delayMs, timeoutMs });
+async function waitUntilDiscordRunning(tries = 40, delayMs = 250) {
+  return waitForProcessRunning(() => discordProcessStateAsync(), { attempts: tries, delayMs });
 }
 
 function discordDidNotStop(): never {
@@ -1427,12 +1427,12 @@ function startWindowsRouteWatchdog() {
 // fechado (por exemplo, se o updater removeu o exe entre scan e spawn).
 async function startDiscordAndConfirm(installs: DiscordInstall[], operation: string): Promise<boolean> {
   // O Discord.exe da raiz e so um iniciador, e abria o Discord comum mesmo com o Phoenix em uso
-  // (#530, #537). O Phoenix que estava aberto entra no lugar do iniciador do mesmo cliente, e tambem
-  // no fim, para quando a varredura volta vazia.
+  // (#530, #537). A escolha do cliente continua a mesma. Se era o Phoenix dele que estava aberto, o
+  // Phoenix toma o lugar do iniciador.
   const openPhoenix = lastOpenPhoenixBeforeKill.filter(({ exePath }) => diskFs.existsSync(exePath));
-  const candidates = [...installs.map((install) => openPhoenix.find(({ flavour }) => flavour === install.flavour) ?? install), ...openPhoenix];
   const targetInstalls = IS_WINDOWS
-    ? selectLaunchInstalls(candidates, getPreferredDiscordClient(), lastRunningFlavoursBeforeKill)
+    ? selectLaunchInstalls([...installs, ...openPhoenix], getPreferredDiscordClient(), lastRunningFlavoursBeforeKill)
+      .map((install) => openPhoenix.find(({ flavour }) => flavour === install.flavour) ?? install)
     : installs;
   lastRunningFlavoursBeforeKill = [];
   lastOpenPhoenixBeforeKill = [];
@@ -1445,7 +1445,7 @@ async function startDiscordAndConfirm(installs: DiscordInstall[], operation: str
   if (!IS_WINDOWS || targetInstalls.length === 0) return true;
   // O Sunbird confere atualizacao antes de abrir o Phoenix, e baixa uns 40 MB quando tem uma.
   const sunbird = targetInstalls.some(({ exePath }) => /\\sunbird\.exe$/i.test(exePath));
-  const started = await (sunbird ? waitUntilDiscordRunning(240, 250, 60_000) : waitUntilDiscordRunning());
+  const started = await (sunbird ? waitUntilDiscordRunning(60, 1_000) : waitUntilDiscordRunning());
   if (!started) {
     logger.error("discord", "reinicio.timeout", { operation, timeout_ms: sunbird ? 60_000 : 10_000 });
   }

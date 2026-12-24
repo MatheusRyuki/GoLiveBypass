@@ -52,6 +52,7 @@ console.log(`    pasta do Discord: ${fs.existsSync(path.join(LOCAL, 'Discord')) 
 
 // O Phoenix, na pasta em que o atualizador do Discord o deixa.
 fs.cpSync(path.join(baixados, 'files'), PHOENIX, { recursive: true });
+await caso('Phoenix de verdade', () => abrir(path.join(PHOENIX, 'Discord.exe')));
 await caso('Phoenix de verdade, fecha duas vezes', () => abrir(path.join(PHOENIX, 'Discord.exe')), 2);
 await caso('Discord comum de verdade', () => abrir(path.join(LOCAL, 'Discord\\Discord.exe')));
 
@@ -65,6 +66,7 @@ await esperar(() => /com o Sunbird/.test(abertos()), 120);
 await dorme(10_000);
 fotografar('0-sunbird-instalado');
 console.log(`    Sunbird instalado: ${fs.existsSync(path.dirname(SUNBIRD)) ? fs.readdirSync(path.dirname(SUNBIRD)).join(' ') : 'não'} | ${abertos()}`);
+await caso('Phoenix de verdade com o Sunbird', () => abrir(SUNBIRD));
 await caso('Phoenix de verdade com o Sunbird, fecha duas vezes', () => abrir(SUNBIRD), 2);
 await caso('Sunbird de verdade que se atualizou com o Phoenix aberto', () => abrir(SUNBIRD), 1, () => trocarDll(path.dirname(SUNBIRD)));
 

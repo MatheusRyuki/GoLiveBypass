@@ -38,6 +38,7 @@ const PHOENIX = `${LOCAL}\\Discord\\phoenix-2.0.101989\\Discord.exe`;
 const PHOENIX_OWN_FOLDER = `${LOCAL}\\DiscordPhoenix\\app\\Discord.exe`;
 const PTB_LAUNCHER = `${LOCAL}\\DiscordPTB\\DiscordPTB.exe`;
 const PTB_PHOENIX = `${LOCAL}\\DiscordPTB\\phoenix-2.0.101989\\DiscordPTB.exe`;
+const CANARY_PHOENIX = `${LOCAL}\\DiscordCanary\\phoenix-2.0.101989\\DiscordCanary.exe`;
 const SUNBIRD = `${LOCAL}\\Sunbird\\sunbird.exe`;
 const SUNBIRD_DLL = `${LOCAL}\\Sunbird\\phoenix.dll`;
 const VESKTOP = `${LOCAL}\\vesktop\\Vesktop.exe`;
@@ -45,7 +46,7 @@ const OTHER_ACCOUNT = "C:\\Users\\Public\\Discord\\phoenix-2.0.101989\\Discord.e
 const WORKING_FOLDER = "Discord\\phoenix-2.0.101989\\Discord.exe";
 
 function machine(options: { preferred?: string; localAppData?: string } = {}) {
-  const files = new Set([LAUNCHER, COMMON, PHOENIX, PHOENIX_OWN_FOLDER, PTB_LAUNCHER, PTB_PHOENIX, SUNBIRD, VESKTOP, OTHER_ACCOUNT, WORKING_FOLDER]);
+  const files = new Set([LAUNCHER, COMMON, PHOENIX, PHOENIX_OWN_FOLDER, PTB_LAUNCHER, PTB_PHOENIX, CANARY_PHOENIX, SUNBIRD, VESKTOP, OTHER_ACCOUNT, WORKING_FOLDER]);
   const installs = [
     { flavour: "Discord", resources: "", exePath: LAUNCHER },
     { flavour: "DiscordPTB", resources: "", exePath: PTB_LAUNCHER },
@@ -143,15 +144,17 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
       expect(await pc.reopen()).toEqual({
         exe: SUNBIRD, args: [], options: { stdio: "ignore", detached: true, cwd: path.win32.dirname(SUNBIRD) },
       });
-      expect(pc.waits).toEqual([[240, 250, 60_000]]);
+      expect(pc.waits).toEqual([[60, 1_000]]);
     }
   });
 
-  it("reabre o Phoenix do PTB, e nao o Discord estavel", async () => {
-    const pc = machine();
-    pc.userOpens(PTB_PHOENIX);
-    await pc.close();
-    expect((await pc.reopen()).exe).toBe(PTB_PHOENIX);
+  it("reabre o Phoenix do PTB ou do Canary, e nao o Discord estavel", async () => {
+    for (const exe of [PTB_PHOENIX, CANARY_PHOENIX]) {
+      const pc = machine();
+      pc.userOpens(exe);
+      await pc.close();
+      expect((await pc.reopen()).exe).toBe(exe);
+    }
   });
 
   it("nao depende do tasklist", async () => {
@@ -242,7 +245,7 @@ describe("Windows: o Phoenix volta quando era ele que estava aberto", () => {
     expect((await pc.reopen()).exe).toBe(LAUNCHER);
   });
 
-  it("nunca abre um Phoenix de fora do perfil da pessoa", async () => {
+  it("a conferencia so olha o perfil da pessoa", async () => {
     const otherAccount = machine();
     otherAccount.userOpens(OTHER_ACCOUNT);
     await otherAccount.close();

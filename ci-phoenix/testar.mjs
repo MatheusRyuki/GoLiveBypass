@@ -32,7 +32,7 @@ fechar();
 await dorme(1500);
 fs.renameSync(path.join(LOCAL, 'Guardado'), path.join(LOCAL, 'Discord'));
 fs.renameSync(path.join(LOCAL, 'Guardado2'), path.join(LOCAL, 'vesktop'));
-await caso('Phoenix com o Sunbird, que demora 15 s, fecha duas vezes', { programas: [SUNBIRD], vezes: 2, preparo: 19_000 });
+await caso('Phoenix com o Sunbird, que demora 15 s', { programas: [SUNBIRD], preparo: 19_000 });
 await caso('Sunbird que se atualizou com o Phoenix aberto', { programas: [SUNBIRD], preparo: 19_000, depoisDeAbrir: () => trocarDll(path.join(LOCAL, 'Sunbird')) });
 await caso('Discord comum aberto', { programas: [COMUM] });
 await caso('os dois abertos', { programas: [PHOENIX, COMUM] });

@@ -3,17 +3,14 @@ export async function waitForCondition(
   options: {
     attempts?: number;
     delayMs?: number;
-    /** Prazo de relogio: em maquina lenta, cada consulta demora bem mais que o delayMs. */
-    timeoutMs?: number;
     sleep?: (ms: number) => Promise<void>;
   } = {},
 ): Promise<boolean> {
   const attempts = Math.max(1, Math.floor(options.attempts ?? 40));
   const delayMs = Math.max(0, options.delayMs ?? 250);
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const limit = Date.now() + (options.timeoutMs ?? Infinity);
 
-  for (let attempt = 0; attempt < attempts && Date.now() < limit; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if (await condition()) return true;
     await sleep(delayMs);
   }

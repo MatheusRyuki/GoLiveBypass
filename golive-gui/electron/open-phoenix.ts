@@ -23,8 +23,8 @@ const realDisk = { listDirectory: (target: string): Promise<string[]> => fs.read
 /**
  * Quais clientes (Discord, DiscordPTB, DiscordCanary) estao abertos agora. Quando so o Phoenix esta,
  * vem junto o executavel que o traz de volta. O tasklist so da o nome, e a varredura que da o caminho
- * usa o PowerShell, que estoura o prazo em maquina lenta (#530, #537). Com o Discord comum tambem
- * aberto vale o iniciador, como antes.
+ * usa o PowerShell, que estourou o prazo nos logs (#530, #537). Com o Discord comum tambem aberto vale
+ * o iniciador, como antes.
  */
 export async function findOpenDiscords(
   localAppData: string | undefined,

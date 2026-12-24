@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { settlesWithin, memoizeWithTtl, trafficMonitorPlan, runningImageNames, tasklistHasProcess, waitForCondition, waitForProcessRunning, waitForProcessStopped, whenProcessStops } from "../electron/wait-condition";
 
 describe("espera de lifecycle", () => {
@@ -27,18 +27,6 @@ describe("espera de lifecycle", () => {
     expect(stopped).toBe(false);
     expect(sleeps).toBe(4);
     expect(calls).toBe(5);
-  });
-
-  it("para no prazo de relogio, mesmo com tentativas sobrando", async () => {
-    let clock = 0;
-    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
-    const running = await waitForProcessRunning(() => {
-      clock += 2_000;
-      return "stopped";
-    }, { attempts: 240, delayMs: 250, timeoutMs: 60_000, sleep: async (ms) => { clock += ms; } });
-    now.mockRestore();
-    expect(running).toBe(false);
-    expect(clock).toBeLessThan(65_000);
   });
 
   it("nao aceita falha de sondagem como processo encerrado", async () => {
